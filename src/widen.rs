@@ -88,12 +88,22 @@ impl VWiden for bf16 {
     #[inline(always)]
     fn vwiden<S: Simd>(x: Vector<S, Self>) -> [Vector<S, f32>; 2] {
         let [lo, hi] = S::widen_u16(*x);
-        [S::typed(S::shl_u32(lo, 16)), S::typed(S::shl_u32(hi, 16))]
+        [S::typed(widen_bf16::<S>(lo)), S::typed(widen_bf16::<S>(hi))]
     }
     #[inline(always)]
     fn is_accelerated<S: Simd>() -> bool {
-        S::widen_u16_supported() && S::shl_u32_supported()
+        S::widen_u16_supported() && S::shl_u32_supported() && S::select_32_supported()
     }
+}
+
+/// Moves a widened `u16` lane holding a `bf16` into the upper half of an `f32`
+/// and quiets signaling NaNs by setting bit 22, matching IEEE 754
+/// `convertFormat` and [`half::bf16::to_f32`].
+#[inline(always)]
+fn widen_bf16<S: Simd>(x: S::Register) -> S::Register {
+    let shifted = S::shl_u32(x, 16);
+    let quiet = S::bitor(shifted, S::splat_u32(0x0040_0000));
+    S::select_32(S::equals_f32(shifted, shifted), shifted, quiet)
 }
 
 impl VNarrow for bf16 {

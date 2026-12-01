@@ -130,6 +130,39 @@ macro_rules! impl_cmp_fp16 {
     };
 }
 
+/// Tree reduction over 32 `f16` lanes using stable vector intrinsics
+/// (`_mm512_reduce_*_ph` remain nightly-only because they return primitive `f16`).
+#[cfg(avx512_fp16)]
+macro_rules! impl_reduce_fp16 {
+    ($func: ident, $op256: ident, $op128: ident) => {
+        paste! {
+            #[inline(always)]
+            fn [<$func _f16>](a: Self::Register) -> f16 {
+                unsafe {
+                    let a: __m512i = cast!(a);
+                    let lo256: __m256h = cast!(_mm512_castsi512_si256(a));
+                    let hi256: __m256h = cast!(_mm512_extracti64x4_epi64::<1>(a));
+                    let v256: __m256i = cast!($op256(lo256, hi256));
+                    let lo128: __m128h = cast!(_mm256_castsi256_si128(v256));
+                    let hi128: __m128h = cast!(_mm256_extracti128_si256::<1>(v256));
+                    let v128 = $op128(lo128, hi128);
+                    let hi64: __m128h = cast!(_mm_srli_si128::<8>(cast!(v128)));
+                    let v128 = $op128(v128, hi64);
+                    let hi32: __m128h = cast!(_mm_srli_si128::<4>(cast!(v128)));
+                    let v128 = $op128(v128, hi32);
+                    let hi16: __m128h = cast!(_mm_srli_si128::<2>(cast!(v128)));
+                    let v128 = $op128(v128, hi16);
+                    f16::from_bits(_mm_extract_epi16::<0>(cast!(v128)) as u16)
+                }
+            }
+            #[inline(always)]
+            fn [<$func _f16_supported>]() -> bool {
+                true
+            }
+        }
+    };
+}
+
 macro_rules! impl_cmp_scalar {
     ($func: ident, $intrinsic: path, $($ty: ty),*) => {
         $(paste! {
@@ -345,9 +378,9 @@ impl FP16Ext for FP16Intrinsic {
     impl_unop!(sqrt, _mm512_sqrt, f16);
     impl_round!(_mm512_roundscale, f16: ph);
 
-    impl_reduce!(reduce_add, _mm512_reduce_add, f16);
-    impl_reduce!(reduce_min, _mm512_reduce_min, f16);
-    impl_reduce!(reduce_max, _mm512_reduce_max, f16);
+    impl_reduce_fp16!(reduce_add, _mm256_add_ph, _mm_add_ph);
+    impl_reduce_fp16!(reduce_min, _mm256_min_ph, _mm_min_ph);
+    impl_reduce_fp16!(reduce_max, _mm256_max_ph, _mm_max_ph);
 
     #[inline(always)]
     fn mul_add_f16(a: __m512, b: __m512, c: __m512) -> __m512 {

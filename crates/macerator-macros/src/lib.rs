@@ -34,8 +34,54 @@ struct WithSimdOpts {
 ///
 /// The body always inlines into the code compiled for the backend, so
 /// attributes like `#[inline]` go on the generated function, while docs, lints
-/// and `cfg` go on both. Functions the body calls need to inline too in order
-/// to get the backend's CPU features, so mark them `#[inline(always)]`.
+/// and `cfg` go on both.
+///
+/// # Target features and inlining
+///
+/// `#[with_simd]` compiles the function body inside a `#[target_feature]`
+/// trampoline for each backend tier. On targets where SIMD tiers are not
+/// baseline (such as `x86_64`, where AVX2 and AVX-512 are optional), only
+/// functions marked `#[inline(always)]` are guaranteed to inline into the
+/// trampoline and inherit its target features.
+///
+/// Avoid performing SIMD operations inside:
+/// - **Closures** defined in a `#[with_simd]` body (closures cannot be marked
+///   `#[inline(always)]` on stable Rust).
+/// - **`Fn` / `FnMut` / `FnOnce` parameters** (generic, `impl Fn*`, or
+///   `dyn Fn*`) and function pointers (`fn(...)`).
+/// - **Closure-taking combinators** such as `[T; N]::map` (`array::map`) or
+///   [`Iterator::map`].
+///
+/// Each of these compiles as a separate function without the tier's
+/// `#[target_feature]`, causing every SIMD intrinsic inside it to become an
+/// out-of-line call with vector operands passed through memory. On `aarch64`,
+/// NEON is baseline, so this regression can go unnoticed there and only appear
+/// on `x86_64` (or on optional extensions such as `fp16`).
+///
+/// To parameterize a `#[with_simd]` function over a SIMD lane operation, use a
+/// trait with an `#[inline(always)]` method instead of a closure or `Fn`
+/// parameter:
+///
+/// ```ignore
+/// trait LaneOp {
+///     fn apply<S: Simd>(self, x: Vector<S, f32>) -> Vector<S, f32>;
+/// }
+///
+/// struct Scale(f32);
+/// impl LaneOp for Scale {
+///     #[inline(always)]
+///     fn apply<S: Simd>(self, x: Vector<S, f32>) -> Vector<S, f32> {
+///         x * self.0.splat()
+///     }
+/// }
+///
+/// #[with_simd]
+/// fn map_slice<S: Simd, Op: LaneOp + Copy>(xs: &mut [f32], op: Op) {
+///     for chunk in xs.chunks_exact_mut(f32::lanes::<S>()) {
+///         op.apply(Vector::<S, f32>::load(chunk)).store(chunk);
+///     }
+/// }
+/// ```
 ///
 /// `#[with_simd(arch = expr)]` dispatches on `expr`, usually an `Arch`, in
 /// place of detecting the CPU. The generated function is `unsafe`, even when

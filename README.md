@@ -73,3 +73,10 @@ fn clamp_slice<S: Simd, T: VOrd>(values: &mut [T], min: T, max: T) {
     }
 }
 ```
+
+> **Note on inlining and closures:** On targets where SIMD tiers are not baseline (such as `x86_64`
+> with AVX2 or AVX-512), only functions marked `#[inline(always)]` inherit the tier's
+> `#[target_feature]`. Closures, `Fn*` parameters, and closure-based helpers like `[T; N]::map`
+> compile without the tier's target features and can turn SIMD operations into out-of-line calls.
+> Use `#[inline(always)]` helper functions or traits with `#[inline(always)]` methods instead
+> (see [`#[with_simd]`](with_simd)).

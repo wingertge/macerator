@@ -8,7 +8,7 @@ fn main() {
         wasm32: { all(target_arch = "wasm32", target_feature = "simd128") },
         loong64: { all(target_arch = "loongarch64", feature = "nightly") },
         avx512: { all(target_arch = "x86_64", feature = "avx512") },
-        avx512_fp16: { all(avx512, feature = "fp16", feature = "nightly") },
+        avx512_fp16: { all(avx512, feature = "fp16") },
 
         // Workaround for Safari
         relaxed_simd: { all(target_arch = "wasm32", target_feature = "simd128", target_feature = "relaxed-simd") },

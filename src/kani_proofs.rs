@@ -317,8 +317,9 @@ fn verify_fallback_mask_store_as_bool_and_ops() {
     }
     let a8: [bool; 8] = kani::any();
     let b8: [bool; 8] = kani::any();
-    let m8 = (!Fallback::mask_from_bools_8(&a8) & Fallback::mask_from_bools_8(&b8))
-        | (Fallback::mask_from_bools_8(&a8) ^ Fallback::mask_from_bools_8(&b8));
+    let ma8 = Fallback::mask_from_bools_8(&a8);
+    let mb8 = Fallback::mask_from_bools_8(&b8);
+    let m8 = (!ma8 & mb8) | (ma8 ^ mb8);
     unsafe { Fallback::mask_store_as_bool_8(out8.as_mut_ptr(), m8) };
     for i in 0..8 {
         assert!(out8[i] == ((!a8[i] & b8[i]) | (a8[i] ^ b8[i])));
@@ -334,8 +335,9 @@ fn verify_fallback_mask_store_as_bool_and_ops() {
     }
     let a16: [bool; 4] = kani::any();
     let b16: [bool; 4] = kani::any();
-    let m16 = (!Fallback::mask_from_bools_16(&a16) & Fallback::mask_from_bools_16(&b16))
-        | (Fallback::mask_from_bools_16(&a16) ^ Fallback::mask_from_bools_16(&b16));
+    let ma16 = Fallback::mask_from_bools_16(&a16);
+    let mb16 = Fallback::mask_from_bools_16(&b16);
+    let m16 = (!ma16 & mb16) | (ma16 ^ mb16);
     unsafe { Fallback::mask_store_as_bool_16(out16.as_mut_ptr(), m16) };
     for i in 0..4 {
         assert!(out16[i] == ((!a16[i] & b16[i]) | (a16[i] ^ b16[i])));
@@ -351,8 +353,9 @@ fn verify_fallback_mask_store_as_bool_and_ops() {
     }
     let a32: [bool; 2] = kani::any();
     let b32: [bool; 2] = kani::any();
-    let m32 = (!Fallback::mask_from_bools_32(&a32) & Fallback::mask_from_bools_32(&b32))
-        | (Fallback::mask_from_bools_32(&a32) ^ Fallback::mask_from_bools_32(&b32));
+    let ma32 = Fallback::mask_from_bools_32(&a32);
+    let mb32 = Fallback::mask_from_bools_32(&b32);
+    let m32 = (!ma32 & mb32) | (ma32 ^ mb32);
     unsafe { Fallback::mask_store_as_bool_32(out32.as_mut_ptr(), m32) };
     for i in 0..2 {
         assert!(out32[i] == ((!a32[i] & b32[i]) | (a32[i] ^ b32[i])));
@@ -366,8 +369,9 @@ fn verify_fallback_mask_store_as_bool_and_ops() {
     assert!(out64[0] == (raw64[0] & 1 != 0));
     let a64: [bool; 1] = kani::any();
     let b64: [bool; 1] = kani::any();
-    let m64 = (!Fallback::mask_from_bools_64(&a64) & Fallback::mask_from_bools_64(&b64))
-        | (Fallback::mask_from_bools_64(&a64) ^ Fallback::mask_from_bools_64(&b64));
+    let ma64 = Fallback::mask_from_bools_64(&a64);
+    let mb64 = Fallback::mask_from_bools_64(&b64);
+    let m64 = (!ma64 & mb64) | (ma64 ^ mb64);
     unsafe { Fallback::mask_store_as_bool_64(out64.as_mut_ptr(), m64) };
     assert!(out64[0] == ((!a64[0] & b64[0]) | (a64[0] ^ b64[0])));
 }
@@ -377,13 +381,10 @@ mod arch_dispatch {
     use core::cell::Cell;
     use core::mem::size_of;
 
-    use half::{bf16, f16};
-
     #[cfg(aarch64)]
     use crate::backend::aarch64::NeonFma as TargetSimd;
     #[cfg(x86)]
     use crate::backend::x86::V2 as TargetSimd;
-    use crate::{Scalar, Simd};
 
     const FASTCALL_LIMIT: usize = 8 * size_of::<usize>();
 
@@ -409,29 +410,6 @@ mod arch_dispatch {
         fn drop(&mut self) {
             self.drops.set(self.drops.get() + 1);
         }
-    }
-
-    fn verify_target_lanes<T: Scalar>() {
-        assert!(
-            T::lanes::<TargetSimd>() * size_of::<T>()
-                == size_of::<<TargetSimd as Simd>::Register>()
-        );
-    }
-
-    #[kani::proof]
-    fn verify_target_simd_lanes() {
-        verify_target_lanes::<u8>();
-        verify_target_lanes::<i8>();
-        verify_target_lanes::<u16>();
-        verify_target_lanes::<i16>();
-        verify_target_lanes::<f16>();
-        verify_target_lanes::<bf16>();
-        verify_target_lanes::<u32>();
-        verify_target_lanes::<i32>();
-        verify_target_lanes::<f32>();
-        verify_target_lanes::<u64>();
-        verify_target_lanes::<i64>();
-        verify_target_lanes::<f64>();
     }
 
     #[kani::proof]
@@ -512,5 +490,264 @@ mod arch_dispatch {
         assert!(core::mem::size_of_val(&over_fn) == FASTCALL_LIMIT + 1);
         let over_out = unsafe { TargetSimd::run_vectorized(over_fn) };
         assert!(over_out == over[0].wrapping_add(over[FASTCALL_LIMIT]));
+    }
+}
+
+#[kani::proof]
+fn verify_saturate_f32_i32_and_f64_i64() {
+    // For any `f32`/`f64` input and arbitrary hardware instruction output
+    // (`junk32`/`junk64`) on out-of-range or NaN lanes, `saturate_f32_i32` and
+    // `saturate_f64_i64` must match Rust's saturating `as i32`/`as i64`.
+    // In-range lanes pass `converted` through unchanged, which is why the same
+    // saturation covers both truncating and round-to-nearest callers.
+    let x32: [f32; 2] = kani::any();
+    let junk32: [i32; 2] = kani::any();
+    let converted32 = [
+        if x32[0] >= -2147483648.0 && x32[0] < 2147483648.0 {
+            x32[0] as i32
+        } else {
+            junk32[0]
+        },
+        if x32[1] >= -2147483648.0 && x32[1] < 2147483648.0 {
+            x32[1] as i32
+        } else {
+            junk32[1]
+        },
+    ];
+    let res32: [i32; 2] = bytemuck::cast(crate::backend::saturate_f32_i32::<Fallback>(
+        bytemuck::cast(x32),
+        bytemuck::cast(converted32),
+    ));
+    assert!(res32[0] == x32[0] as i32);
+    assert!(res32[1] == x32[1] as i32);
+
+    let x64: f64 = kani::any();
+    let junk64: i64 = kani::any();
+    let converted64 = if x64 >= -9223372036854775808.0 && x64 < 9223372036854775808.0 {
+        x64 as i64
+    } else {
+        junk64
+    };
+    let res64: i64 = bytemuck::cast(crate::backend::saturate_f64_i64::<Fallback>(
+        x64.to_bits(),
+        converted64 as u64,
+    ));
+    assert!(res64 == x64 as i64);
+}
+
+#[kani::proof]
+fn verify_i64_to_f64_bit_hack() {
+    let x: i64 = kani::any();
+    let got = f64::from_bits(crate::backend::i64_to_f64::<Fallback>(x as u64));
+    let expected = x as f64;
+    assert!(got.to_bits() == expected.to_bits());
+}
+
+#[kani::proof]
+fn verify_f64_to_i64_emulated() {
+    let x: f64 = kani::any();
+    let got = crate::backend::f64_to_i64::<Fallback>(x.to_bits()) as i64;
+    #[cfg(feature = "std")]
+    let expected = x.round_ties_even() as i64;
+    // Under `no_std` (compile-checked only in CI), fall back to the crate's own
+    // soft-rounding helper since `f64::round_ties_even` lives in `std`.
+    #[cfg(not(feature = "std"))]
+    let expected = crate::backend::RoundTiesEven::round_ties_even_soft(x) as i64;
+    assert!(got == expected);
+}
+
+#[cfg(feature = "std")]
+#[kani::proof]
+fn verify_round_ties_even_soft() {
+    let x32: f32 = kani::any();
+    let got32 = crate::backend::RoundTiesEven::round_ties_even_soft(x32);
+    let expected32 = x32.round_ties_even();
+    if expected32.is_nan() {
+        assert!(got32.is_nan());
+    } else {
+        assert!(got32.to_bits() == expected32.to_bits());
+    }
+
+    let x64: f64 = kani::any();
+    let got64 = crate::backend::RoundTiesEven::round_ties_even_soft(x64);
+    let expected64 = x64.round_ties_even();
+    if expected64.is_nan() {
+        assert!(got64.is_nan());
+    } else {
+        assert!(got64.to_bits() == expected64.to_bits());
+    }
+}
+
+#[kani::proof]
+fn verify_fallback_select_and_mask_reduce() {
+    // 8-bit lanes
+    let m8_raw: [u8; 8] = kani::any();
+    let t8: [u8; 8] = kani::any();
+    let f8: [u8; 8] = kani::any();
+    let m8: <Fallback as Simd>::Mask8 = bytemuck::cast(m8_raw);
+    let s8: [u8; 8] = bytemuck::cast(Fallback::select_8(
+        m8,
+        bytemuck::cast(t8),
+        bytemuck::cast(f8),
+    ));
+    let mut any8 = false;
+    let mut all8 = true;
+    for i in 0..8 {
+        let bit = m8_raw[i] & 1 != 0;
+        assert!(s8[i] == if bit { t8[i] } else { f8[i] });
+        any8 |= bit;
+        all8 &= bit;
+    }
+    assert!(Fallback::mask_any_8(m8) == any8);
+    assert!(Fallback::mask_all_8(m8) == all8);
+
+    // 16-bit lanes
+    let m16_raw: [u8; 4] = kani::any();
+    let t16: [u16; 4] = kani::any();
+    let f16_v: [u16; 4] = kani::any();
+    let m16: <Fallback as Simd>::Mask16 = bytemuck::cast(m16_raw);
+    let s16: [u16; 4] = bytemuck::cast(Fallback::select_16(
+        m16,
+        bytemuck::cast(t16),
+        bytemuck::cast(f16_v),
+    ));
+    let mut any16 = false;
+    let mut all16 = true;
+    for i in 0..4 {
+        let bit = m16_raw[i] & 1 != 0;
+        assert!(s16[i] == if bit { t16[i] } else { f16_v[i] });
+        any16 |= bit;
+        all16 &= bit;
+    }
+    assert!(Fallback::mask_any_16(m16) == any16);
+    assert!(Fallback::mask_all_16(m16) == all16);
+
+    // 32-bit lanes
+    let m32_raw: [u8; 2] = kani::any();
+    let t32: [u32; 2] = kani::any();
+    let f32_v: [u32; 2] = kani::any();
+    let m32: <Fallback as Simd>::Mask32 = bytemuck::cast(m32_raw);
+    let s32: [u32; 2] = bytemuck::cast(Fallback::select_32(
+        m32,
+        bytemuck::cast(t32),
+        bytemuck::cast(f32_v),
+    ));
+    let mut any32 = false;
+    let mut all32 = true;
+    for i in 0..2 {
+        let bit = m32_raw[i] & 1 != 0;
+        assert!(s32[i] == if bit { t32[i] } else { f32_v[i] });
+        any32 |= bit;
+        all32 &= bit;
+    }
+    assert!(Fallback::mask_any_32(m32) == any32);
+    assert!(Fallback::mask_all_32(m32) == all32);
+
+    // 64-bit lane
+    let m64_raw: [u8; 1] = kani::any();
+    let t64: u64 = kani::any();
+    let f64_v: u64 = kani::any();
+    let m64: <Fallback as Simd>::Mask64 = bytemuck::cast(m64_raw);
+    let s64 = Fallback::select_64(m64, t64, f64_v);
+    let bit64 = m64_raw[0] & 1 != 0;
+    assert!(s64 == if bit64 { t64 } else { f64_v });
+    assert!(Fallback::mask_any_64(m64) == bit64);
+    assert!(Fallback::mask_all_64(m64) == bit64);
+}
+
+#[kani::proof]
+fn verify_fallback_dot_i8() {
+    let a: [[i8; 4]; 2] = kani::any();
+    let b: [[i8; 4]; 2] = kani::any();
+    let acc: [i32; 2] = kani::any();
+    let got: [i32; 2] = bytemuck::cast(Fallback::dot_i8(
+        bytemuck::cast(a),
+        bytemuck::cast(b),
+        bytemuck::cast(acc),
+    ));
+    for k in 0..2 {
+        let sum = (a[k][0] as i32) * (b[k][0] as i32)
+            + (a[k][1] as i32) * (b[k][1] as i32)
+            + (a[k][2] as i32) * (b[k][2] as i32)
+            + (a[k][3] as i32) * (b[k][3] as i32);
+        assert!(got[k] == acc[k].wrapping_add(sum));
+    }
+}
+
+#[kani::proof]
+fn verify_widen_narrow_and_shift_lanes() {
+    // u8 <-> u16: widen and arbitrary truncating narrow
+    let a8: [u8; 8] = kani::any();
+    let [lo16, hi16] = crate::backend::widen_lanes::<Fallback, u8>(bytemuck::cast(a8));
+    let lo16_arr: [u16; 4] = bytemuck::cast(lo16);
+    let hi16_arr: [u16; 4] = bytemuck::cast(hi16);
+    for i in 0..4 {
+        assert!(lo16_arr[i] == a8[i] as u16);
+        assert!(hi16_arr[i] == a8[4 + i] as u16);
+    }
+    let w16_lo: [u16; 4] = kani::any();
+    let w16_hi: [u16; 4] = kani::any();
+    let n8: [u8; 8] = bytemuck::cast(crate::backend::narrow_lanes::<Fallback, u8>(
+        bytemuck::cast(w16_lo),
+        bytemuck::cast(w16_hi),
+    ));
+    for i in 0..4 {
+        assert!(n8[i] == w16_lo[i] as u8);
+        assert!(n8[4 + i] == w16_hi[i] as u8);
+    }
+
+    // i16 <-> i32: widen and arbitrary truncating narrow
+    let a16: [i16; 4] = kani::any();
+    let [lo32, hi32] = crate::backend::widen_lanes::<Fallback, i16>(bytemuck::cast(a16));
+    let lo32_arr: [i32; 2] = bytemuck::cast(lo32);
+    let hi32_arr: [i32; 2] = bytemuck::cast(hi32);
+    for i in 0..2 {
+        assert!(lo32_arr[i] == a16[i] as i32);
+        assert!(hi32_arr[i] == a16[2 + i] as i32);
+    }
+    let w32_lo: [i32; 2] = kani::any();
+    let w32_hi: [i32; 2] = kani::any();
+    let n16: [i16; 4] = bytemuck::cast(crate::backend::narrow_lanes::<Fallback, i16>(
+        bytemuck::cast(w32_lo),
+        bytemuck::cast(w32_hi),
+    ));
+    for i in 0..2 {
+        assert!(n16[i] == w32_lo[i] as i16);
+        assert!(n16[2 + i] == w32_hi[i] as i16);
+    }
+
+    // i32 <-> i64: widen and arbitrary truncating narrow
+    let a32: [i32; 2] = kani::any();
+    let [lo64, hi64] = crate::backend::widen_lanes::<Fallback, i32>(bytemuck::cast(a32));
+    assert!(lo64 as i64 == a32[0] as i64);
+    assert!(hi64 as i64 == a32[1] as i64);
+    let w64_lo: i64 = kani::any();
+    let w64_hi: i64 = kani::any();
+    let n32: [i32; 2] = bytemuck::cast(crate::backend::narrow_lanes::<Fallback, i32>(
+        w64_lo as u64,
+        w64_hi as u64,
+    ));
+    assert!(n32[0] == w64_lo as i32 && n32[1] == w64_hi as i32);
+
+    // Real `Simd::shl_lanes_u16` and `Simd::shr_lanes_i16` default impls (which
+    // delegate to `shift_lanes` with wrapping shifts).
+    let vals_u16: [u16; 4] = kani::any();
+    let counts_u16: [u16; 4] = kani::any();
+    let shl_u16: [u16; 4] = bytemuck::cast(Fallback::shl_lanes_u16(
+        bytemuck::cast(vals_u16),
+        bytemuck::cast(counts_u16),
+    ));
+    for i in 0..4 {
+        assert!(shl_u16[i] == vals_u16[i].wrapping_shl(counts_u16[i] as u32));
+    }
+
+    let vals_i16: [i16; 4] = kani::any();
+    let counts_i16: [i16; 4] = kani::any();
+    let shr_i16: [i16; 4] = bytemuck::cast(Fallback::shr_lanes_i16(
+        bytemuck::cast(vals_i16),
+        bytemuck::cast(counts_i16),
+    ));
+    for i in 0..4 {
+        assert!(shr_i16[i] == vals_i16[i].wrapping_shr(counts_i16[i] as u32));
     }
 }

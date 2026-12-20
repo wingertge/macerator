@@ -24,7 +24,4 @@ jobs:
           kani-version: '0.68.0'
           args: '--output-format terse'
       - name: Check no_std Kani codegen
-        uses: model-checking/kani-github-action@v1
-        with:
-          kani-version: '0.68.0'
-          args: '--no-default-features --only-codegen'
+        run: cargo kani --no-default-features --only-codegen

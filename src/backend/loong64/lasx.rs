@@ -351,28 +351,17 @@ impl Simd for Lasx {
     }
     #[inline(always)]
     unsafe fn store_low<T: Scalar>(ptr: *mut T, value: Vector<Self, T>) {
-        // Guard the `*const v32i8 as *const v16i8` half-vector pointer cast below.
-        const {
-            assert!(size_of::<v32i8>() == 2 * size_of::<v16i8>());
-            assert!(align_of::<v32i8>() >= align_of::<v16i8>());
-        }
         // Hopefully the compiler can optimize this. `asm` doesn't support vreg on
         // loongarch64, so we can't force a reinterpretation.
-        let value: v32i8 = cast!(value);
-        let low = *(&value as *const v32i8 as *const v16i8);
+        let [low, _]: [v16i8; 2] = cast!(value);
         unsafe { lsx_vst::<0>(low, ptr as _) };
     }
     #[inline(always)]
     unsafe fn store_high<T: Scalar>(ptr: *mut T, value: Vector<Self, T>) {
-        // Guard the `*const v32i8 as *const v16i8` half-vector pointer cast below.
-        const {
-            assert!(size_of::<v32i8>() == 2 * size_of::<v16i8>());
-            assert!(align_of::<v32i8>() >= align_of::<v16i8>());
-        }
         // Hopefully the compiler can optimize this. `asm` doesn't support vreg on
         // loongarch64, so we can't force a reinterpretation.
         let high = unsafe { lasx_xvpermi_q::<0b11>(cast!(value), cast!(Self::splat_u64(0))) };
-        let low = *(&high as *const v32i8 as *const v16i8);
+        let [low, _]: [v16i8; 2] = cast!(high);
         unsafe { lsx_vst::<16>(low, ptr as _) };
     }
 

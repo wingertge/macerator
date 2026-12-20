@@ -171,3 +171,22 @@ testgen_round_all!(trunc, #[cfg_attr(all(miri, x86_v4), ignore)]);
 // Miri implements none of AVX-512 `roundscale`, NEON `frintn`
 // (`llvm.roundeven`), and LoongArch `vfrintrne`.
 testgen_round_all!(round_ties_even, #[cfg_attr(all(miri, any(x86_v4, aarch64, loong64)), ignore)]);
+
+#[::wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
+fn test_round_ties_even_soft_all_f16() {
+    use crate::backend::RoundTiesEven;
+    for bits in 0u16..=u16::MAX {
+        let x = f16::from_bits(bits);
+        let got = x.round_ties_even_soft();
+        let want = via_f32(x, f32::round_ties_even);
+        if want.is_nan() {
+            assert!(got.is_nan(), "bits={bits:#06x} got={got:?}");
+        } else {
+            assert_eq!(
+                got.to_bits(),
+                want.to_bits(),
+                "bits={bits:#06x} x={x:?} got={got:?} want={want:?}"
+            );
+        }
+    }
+}

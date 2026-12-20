@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- *(macros)* use `#[forbid(unsafe_op_in_unsafe_fn)]` instead of `#[deny(...)]` on `with_simd`'s `arch` expression, and omit the redundant `unsafe` block around `AutoArch::dispatch`
-
 ## [0.4.0](https://github.com/wingertge/macerator/compare/macerator-macros-v0.3.2...macerator-macros-v0.4.0) - 2026-11-13
 
 ### Fixed

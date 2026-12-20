@@ -102,3 +102,83 @@ fn test_store_short_slice_panics() {
     let mut dst = vec![0u32; u32::lanes::<Fallback>() - 1];
     1u32.splat::<Fallback>().store(&mut dst);
 }
+
+#[inline(always)]
+fn test_lanes_match_register_impl<S: Simd, T: Scalar>(_: ()) {
+    assert_eq!(T::lanes::<S>() * size_of::<T>(), size_of::<S::Register>());
+}
+
+macro_rules! testgen_lanes_match_register {
+    ($($ty: ty),*) => {
+        #[::wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
+        fn test_vector_lanes_match_register_size() {
+            $(
+                for_each_backend!(test_lanes_match_register_impl, $ty, (), |_: &()| {});
+            )*
+        }
+    };
+}
+
+testgen_lanes_match_register!(u8, i8, u16, i16, f16, bf16, u32, i32, f32, u64, i64, f64);
+
+#[inline(always)]
+fn test_align_to_impl<S: Simd, T: Scalar>(data: &[T]) -> Vec<Vec<T>> {
+    let lanes = T::lanes::<S>();
+    let mut results = Vec::new();
+    for start in 0..=lanes {
+        let slice = &data[start..];
+        let (head, mid, tail) = T::align_to::<S>(slice);
+        assert_eq!(
+            mid.as_ptr().align_offset(align_of::<Vector<S, T>>()),
+            0,
+            "mid slice not aligned to Vector"
+        );
+        let mut rebuilt = Vec::with_capacity(slice.len());
+        rebuilt.extend_from_slice(head);
+        let mut lane_buf = vec![T::default(); lanes];
+        for v in mid {
+            v.store(&mut lane_buf);
+            rebuilt.extend_from_slice(&lane_buf);
+        }
+        rebuilt.extend_from_slice(tail);
+        results.push(rebuilt);
+    }
+    results
+}
+
+#[::wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
+fn test_align_to_u8() {
+    let data: Vec<u8> = (1..=135).collect();
+    for_each_backend!(test_align_to_impl, u8, &data[..], |outs: &[Vec<u8>]| {
+        for (start, rebuilt) in outs.iter().enumerate() {
+            assert_eq!(rebuilt.as_slice(), &data[start..], "start={start}");
+        }
+    });
+}
+
+#[::wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
+fn test_align_to_f64() {
+    let data: Vec<f64> = (1..=35).map(|i| i as f64).collect();
+    for_each_backend!(test_align_to_impl, f64, &data[..], |outs: &[Vec<f64>]| {
+        for (start, rebuilt) in outs.iter().enumerate() {
+            assert_eq!(rebuilt.as_slice(), &data[start..], "start={start}");
+        }
+    });
+}
+
+#[::wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
+fn test_dispatch_not_freeze_cell() {
+    // Smoke-test a by-value `!Freeze` (`Cell`) capture through `run_vectorized`.
+    struct CellOp(core::cell::Cell<u32>);
+    impl crate::WithSimd for CellOp {
+        type Output = u32;
+        #[inline(always)]
+        fn with_simd<S: Simd>(self) -> u32 {
+            let next = self.0.get() + 1;
+            self.0.set(next);
+            self.0.get()
+        }
+    }
+    let out = crate::AutoArch::new().dispatch(CellOp(core::cell::Cell::new(41)));
+    assert_eq!(out, 42);
+}

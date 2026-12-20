@@ -128,8 +128,11 @@ macro_rules! impl_simd {
             unsafe fn imp<F: NullaryFnOnce>(f: F) -> F::Output {
                 f.call()
             }
+            // Skip packing 8 `MaybeUninit<usize>` args for ZST closures (codegen fast-path).
             if const {
-                (::core::mem::size_of::<F>() <= 8 * ::core::mem::size_of::<::core::primitive::usize>())
+                ::core::mem::size_of::<F>() > 0
+                    && ::core::mem::size_of::<F>()
+                        <= 8 * ::core::mem::size_of::<::core::primitive::usize>()
             } {
                 union Pad<T> {
                     t: ::core::mem::ManuallyDrop<T>,
@@ -138,7 +141,7 @@ macro_rules! impl_simd {
                 let f = Pad {
                     t: ::core::mem::ManuallyDrop::new(f),
                 };
-                let p = (&f) as *const _ as *const ::core::mem::MaybeUninit<usize>;
+                let p = (&raw const f) as *const ::core::mem::MaybeUninit<usize>;
                 unsafe {
                     imp_fastcall::<F>(
                         *p.add(0),

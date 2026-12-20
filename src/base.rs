@@ -8,16 +8,17 @@ use core::ptr;
 use half::{bf16, f16};
 use paste::paste;
 
-pub trait Scalar: Sized + Copy + Pod + NoUninit + Default + Sealed {
+pub trait Scalar: Sized + Copy + Pod + NoUninit + Default + Send + Sync + Sealed {
     type Mask<S: Simd>: MaskOps;
 
     fn lanes<S: Simd>() -> usize;
 
-    /// Convert slice into a head slice containing as many vectorized values as
-    /// possible, and a tail slice, containing the leftover elements.
+    /// Split `data` into a prefix slice, a middle slice of aligned vectors,
+    /// and a suffix slice of leftover elements. As with [`slice::align_to`],
+    /// the middle slice is not guaranteed to be maximal.
     #[inline(always)]
     fn align_to<S: Simd>(data: &[Self]) -> (&[Self], &[Vector<S, Self>], &[Self]) {
-        unsafe { data.align_to() }
+        bytemuck::pod_align_to(data)
     }
     /// Load a vector from an aligned element pointer. Must be aligned to the
     /// whole vector.

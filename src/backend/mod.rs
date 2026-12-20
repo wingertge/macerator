@@ -59,6 +59,11 @@ pub(crate) trait RoundTiesEven {
 impl<T: num_traits::Float> RoundTiesEven for T {
     #[inline(always)]
     fn round_ties_even_soft(self) -> Self {
+        // Avoid `inf - inf = NaN` in `r - a` for Kani's built-in NaN check
+        // without changing results (including quieting signaling NaNs via `round`).
+        if self.is_infinite() {
+            return self;
+        }
         let a = self.abs();
         let r = a.round();
         let two = T::one() + T::one();
@@ -85,18 +90,13 @@ macro_rules! cast {
 }
 pub(crate) use cast;
 
-#[repr(C)]
+#[repr(transparent)]
 pub struct Vector<S: Simd, T: Scalar> {
     inner: S::Register,
     _ty: PhantomData<T>,
 }
 
 impl<S: Simd, T: Scalar> Sealed for Vector<S, T> {}
-
-/// SAFETY: S::Register is `Send`, and no other data is stored
-unsafe impl<S: Simd, T: Scalar> Send for Vector<S, T> where S::Register: Send {}
-/// SAFETY: S::Register is `Sync`, and no other data is stored
-unsafe impl<S: Simd, T: Scalar> Sync for Vector<S, T> where S::Register: Sync {}
 
 #[repr(transparent)]
 pub struct Mask<S: Simd, T: Scalar>(pub(crate) T::Mask<S>);
@@ -121,7 +121,12 @@ impl<S: Simd, T: Scalar> Debug for Vector<S, T> {
     }
 }
 
+// SAFETY: `Vector<S, T>` is `#[repr(transparent)]` over `S::Register` with a
+// zero-sized `PhantomData<T>` (`S: Simd: 'static` and `T: Scalar: Pod: 'static`,
+// so `PhantomData<T>: Pod`). It therefore has the same size, alignment, ABI, and
+// lack of padding as `S::Register`, which satisfies `VRegister: Pod`.
 unsafe impl<S: Simd, T: Scalar> Pod for Vector<S, T> {}
+// SAFETY: See `Pod` impl above; `S::Register: VRegister: Pod` and `Pod: Zeroable`.
 unsafe impl<S: Simd, T: Scalar> Zeroable for Vector<S, T> {}
 
 impl<S: Simd, T: Scalar> Deref for Vector<S, T> {
@@ -746,7 +751,7 @@ pub(crate) use impl_cmp_scalar;
 /// Corrects a float-to-int conversion to the result of Rust's `as`: lanes at
 /// or above 2^31 become `i32::MAX`, lanes below -2^31 `i32::MIN`, and NaN lanes
 /// 0, whatever the instruction produced for them.
-#[cfg(loong64)]
+#[cfg(any(loong64, kani))]
 #[inline(always)]
 pub(crate) fn saturate_f32_i32<S: Simd>(x: S::Register, converted: S::Register) -> S::Register {
     let too_high = S::greater_than_or_equal_f32(x, S::splat_f32(2147483648.0));
@@ -757,7 +762,7 @@ pub(crate) fn saturate_f32_i32<S: Simd>(x: S::Register, converted: S::Register) 
 }
 
 /// As [`saturate_f32_i32`], for f64 and i64 lanes and the bounds ±2^63.
-#[cfg(loong64)]
+#[cfg(any(loong64, kani))]
 #[inline(always)]
 pub(crate) fn saturate_f64_i64<S: Simd>(x: S::Register, converted: S::Register) -> S::Register {
     let too_high = S::greater_than_or_equal_f64(x, S::splat_f64(9223372036854775808.0));
@@ -900,7 +905,7 @@ macro_rules! impl_convert_scalar {
 /// high 32, offset by 2^31 to be unsigned, under that of 2^84. Taking those
 /// exponents and the offset off the high part is exact, so only the final add
 /// rounds.
-#[cfg(any(x86, wasm32))]
+#[cfg(any(x86, wasm32, kani))]
 #[inline(always)]
 pub(crate) fn i64_to_f64<S: Simd>(x: S::Register) -> S::Register {
     let two_52 = S::splat_f64(4503599627370496.0);
@@ -918,7 +923,7 @@ pub(crate) fn i64_to_f64<S: Simd>(x: S::Register) -> S::Register {
 /// `x + 1.5 * 2^52` has a unit in the last place of 1, so the add rounds and
 /// its bits less those of the constant are the integer. If any lane is larger
 /// or NaN, every lane goes through `as` one at a time.
-#[cfg(any(x86, wasm32))]
+#[cfg(any(x86, wasm32, kani))]
 #[inline(always)]
 pub(crate) fn f64_to_i64<S: Simd>(x: S::Register) -> S::Register {
     let two_51 = S::splat_f64(2251799813685248.0);
@@ -938,7 +943,7 @@ pub(crate) fn f64_to_i64<S: Simd>(x: S::Register) -> S::Register {
 
 /// The fast path of [`f64_to_i64`] alone: the same result for lanes below 2^51
 /// in magnitude, an unspecified value for others.
-#[cfg(any(x86, wasm32))]
+#[cfg(any(x86, wasm32, kani))]
 #[inline(always)]
 pub(crate) fn f64_to_i64_unchecked<S: Simd>(x: S::Register) -> S::Register {
     // 1.5 * 2^52

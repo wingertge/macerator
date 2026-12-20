@@ -21,7 +21,16 @@ use super::*;
 #[derive(Debug, Clone, Copy)]
 pub struct Register(v8f32);
 
+const _: () = {
+    assert!(size_of::<Register>() == 32);
+    assert!(size_of::<Register>() == size_of::<[f32; 8]>());
+};
+
+// SAFETY: `Register` is `#[repr(transparent)]` over `v8f32` (8 contiguous `f32`
+// lanes, 32 bytes, no padding), which is `Copy + 'static`, has no interior
+// mutability, and is valid for every bit pattern including all-zeros.
 unsafe impl Pod for Register {}
+// SAFETY: All-zero bits represent `[0.0f32; 8]`, a valid `v8f32`.
 unsafe impl Zeroable for Register {}
 
 impl Sealed for Register {}
@@ -344,8 +353,7 @@ impl Simd for Lasx {
     unsafe fn store_low<T: Scalar>(ptr: *mut T, value: Vector<Self, T>) {
         // Hopefully the compiler can optimize this. `asm` doesn't support vreg on
         // loongarch64, so we can't force a reinterpretation.
-        let value: v32i8 = cast!(value);
-        let low = *(&value as *const v32i8 as *const v16i8);
+        let [low, _]: [v16i8; 2] = cast!(value);
         unsafe { lsx_vst::<0>(low, ptr as _) };
     }
     #[inline(always)]
@@ -353,7 +361,7 @@ impl Simd for Lasx {
         // Hopefully the compiler can optimize this. `asm` doesn't support vreg on
         // loongarch64, so we can't force a reinterpretation.
         let high = unsafe { lasx_xvpermi_q::<0b11>(cast!(value), cast!(Self::splat_u64(0))) };
-        let low = *(&high as *const v32i8 as *const v16i8);
+        let [low, _]: [v16i8; 2] = cast!(high);
         unsafe { lsx_vst::<16>(low, ptr as _) };
     }
 

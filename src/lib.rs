@@ -30,6 +30,9 @@ mod widen;
 #[cfg(test)]
 mod tests;
 
+#[cfg(kani)]
+mod kani_proofs;
+
 /// The function `with_simd` generates for `arch` is `unsafe`, but an unsafe
 /// call in `arch` on a safe function still needs an `unsafe` block, as it would
 /// in the body.

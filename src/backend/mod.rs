@@ -85,18 +85,13 @@ macro_rules! cast {
 }
 pub(crate) use cast;
 
-#[repr(C)]
+#[repr(transparent)]
 pub struct Vector<S: Simd, T: Scalar> {
     inner: S::Register,
     _ty: PhantomData<T>,
 }
 
 impl<S: Simd, T: Scalar> Sealed for Vector<S, T> {}
-
-/// SAFETY: S::Register is `Send`, and no other data is stored
-unsafe impl<S: Simd, T: Scalar> Send for Vector<S, T> where S::Register: Send {}
-/// SAFETY: S::Register is `Sync`, and no other data is stored
-unsafe impl<S: Simd, T: Scalar> Sync for Vector<S, T> where S::Register: Sync {}
 
 #[repr(transparent)]
 pub struct Mask<S: Simd, T: Scalar>(pub(crate) T::Mask<S>);
@@ -121,7 +116,12 @@ impl<S: Simd, T: Scalar> Debug for Vector<S, T> {
     }
 }
 
+// SAFETY: `Vector<S, T>` is `#[repr(transparent)]` over `S::Register` with a
+// zero-sized `PhantomData<T>` (`S: Simd: 'static` and `T: Scalar: Pod: 'static`,
+// so `PhantomData<T>: Pod`). It therefore has the same size, alignment, ABI, and
+// lack of padding as `S::Register`, which satisfies `VRegister: Pod`.
 unsafe impl<S: Simd, T: Scalar> Pod for Vector<S, T> {}
+// SAFETY: See `Pod` impl above; `S::Register: VRegister: Pod` and `Pod: Zeroable`.
 unsafe impl<S: Simd, T: Scalar> Zeroable for Vector<S, T> {}
 
 impl<S: Simd, T: Scalar> Deref for Vector<S, T> {

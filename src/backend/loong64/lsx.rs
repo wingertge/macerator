@@ -24,7 +24,16 @@ use super::*;
 #[derive(Debug, Clone, Copy)]
 pub struct Register(v4f32);
 
+const _: () = {
+    assert!(size_of::<Register>() == 16);
+    assert!(size_of::<Register>() == size_of::<[f32; 4]>());
+};
+
+// SAFETY: `Register` is `#[repr(transparent)]` over `v4f32` (4 contiguous `f32`
+// lanes, 16 bytes, no padding), which is `Copy + 'static`, has no interior
+// mutability, and is valid for every bit pattern including all-zeros.
 unsafe impl Pod for Register {}
+// SAFETY: All-zero bits represent `[0.0f32; 4]`, a valid `v4f32`.
 unsafe impl Zeroable for Register {}
 
 impl Sealed for Register {}
@@ -325,15 +334,15 @@ impl Simd for Lsx {
     unsafe fn load_low<T: Scalar>(ptr: *const T) -> Vector<Self, T> {
         // Hopefully the compiler can optimize this. `asm` doesn't support vreg on
         // loongarch64, so we can't force a reinterpretation.
-        let low = unsafe { read_unaligned(ptr as *const f64) };
-        cast!([low, 0.0])
+        let low = unsafe { read_unaligned(ptr as *const u64) };
+        cast!([low, 0u64])
     }
     #[inline(always)]
     unsafe fn load_high<T: Scalar>(ptr: *const T) -> Vector<Self, T> {
         // Hopefully the compiler can optimize this. `asm` doesn't support vreg on
         // loongarch64, so we can't force a reinterpretation.
-        let high = unsafe { read_unaligned((ptr as *const f64).add(1)) };
-        cast!([0.0, high])
+        let high = unsafe { read_unaligned((ptr as *const u64).add(1)) };
+        cast!([0u64, high])
     }
     #[inline(always)]
     unsafe fn store<T: Scalar>(ptr: *mut T, value: Vector<Self, T>) {

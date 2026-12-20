@@ -1,6 +1,7 @@
 use cfg_aliases::cfg_aliases;
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(kani)");
     cfg_aliases! {
         x86: { any(target_arch = "x86", target_arch = "x86_64") },
         // Big-endian aarch64 numbers NEON lanes in reverse, so it takes the scalar fallback.

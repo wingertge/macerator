@@ -108,6 +108,7 @@ fn with_simd_impl(attr: TokenStream, item: TokenStream) -> Result<TokenStream, s
         false => WithSimdOpts::from_list(&NestedMeta::parse_meta_list(attr)?)?,
     };
 
+    let has_custom_arch = opts.arch.is_some();
     let arch_unsafe = opts.arch.as_ref().map(|arch| Token![unsafe](arch.span()));
     let arch = opts
         .arch
@@ -298,9 +299,22 @@ fn with_simd_impl(attr: TokenStream, item: TokenStream) -> Result<TokenStream, s
     let arch_var = Ident::new("__arch", Span::mixed_site());
     let arch_lint = match sig.safety {
         Safety::Unsafe(_) => quote!(),
-        _ => quote!(#[deny(unsafe_op_in_unsafe_fn)]),
+        _ => quote!(#[forbid(unsafe_op_in_unsafe_fn)]),
     };
     let dispatch = quote_spanned!(arch.span()=> #arch_var.dispatch);
+    let dispatch_call = quote! {
+        #dispatch( #struct_name #struct_turbofish { __generics: ::core::marker::PhantomData, #(#field_names,)* } )
+    };
+    let dispatch_expr = if has_custom_arch {
+        // `Arch::dispatch` is unsafe.
+        quote! {
+            #[allow(unused_unsafe)]
+            unsafe { #dispatch_call }
+        }
+    } else {
+        // `AutoArch::dispatch` is safe.
+        dispatch_call
+    };
 
     Ok(quote! {
         #(#attrs)*
@@ -330,11 +344,7 @@ fn with_simd_impl(attr: TokenStream, item: TokenStream) -> Result<TokenStream, s
 
             #arch_lint
             let #arch_var = #arch;
-            // `Arch::dispatch` is unsafe, `AutoArch::dispatch` isn't.
-            #[allow(unused_unsafe)]
-            unsafe {
-                #dispatch( #struct_name #struct_turbofish { __generics: core::marker::PhantomData, #(#field_names,)* } )
-            }
+            #dispatch_expr
         }
 
         #(#inner_attrs)*

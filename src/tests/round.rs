@@ -172,6 +172,7 @@ testgen_round_all!(trunc, #[cfg_attr(all(miri, x86_v4), ignore)]);
 // (`llvm.roundeven`), and LoongArch `vfrintrne`.
 testgen_round_all!(round_ties_even, #[cfg_attr(all(miri, any(x86_v4, aarch64, loong64)), ignore)]);
 
+#[cfg_attr(miri, ignore)]
 #[::wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
 fn test_round_ties_even_soft_all_f16() {
     use crate::backend::RoundTiesEven;

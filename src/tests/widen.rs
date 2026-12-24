@@ -160,3 +160,29 @@ testgen_widen_float!(
     #[cfg_attr(all(miri, x86_v4), ignore)]
     f32 => f64: u64, |x: f32| x as f64, |x: f64| x as f32
 );
+
+#[cfg_attr(all(miri, any(aarch64, x86_v4, loong64)), ignore)]
+#[::wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
+fn test_widen_bf16_quiets_snan() {
+    // Signaling NaNs, quiet NaNs, zeros, infinities, subnormals, finite values.
+    let cases: [u16; 16] = [
+        0x7f81, 0x7fbf, 0xff81, 0xffbf, 0x7fc0, 0x7fff, 0xffc0, 0xffff, 0x0000, 0x8000, 0x7f80,
+        0xff80, 0x0001, 0x8001, 0x3f80, 0x7f7f,
+    ];
+    let mut a = Vec::with_capacity(crate::tests::SIZE);
+    while a.len() < crate::tests::SIZE {
+        a.extend(cases.into_iter().map(bf16::from_bits));
+    }
+    let want: Vec<u32> = a.iter().map(|&x| x.to_f32().to_bits()).collect();
+    for_each_backend!(test_widen_impl, bf16, &a[..], |out: &[f32]| {
+        for ((x, &w), g) in a.iter().zip(&want).zip(out) {
+            assert_eq!(
+                g.to_bits(),
+                w,
+                "widen({:#06x}): want {w:#010x}, got {:#010x}",
+                x.to_bits(),
+                g.to_bits()
+            );
+        }
+    });
+}
